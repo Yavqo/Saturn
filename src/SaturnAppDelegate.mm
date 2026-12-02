@@ -16,10 +16,15 @@
 #import "SaturnDownloads.h"
 #import <WebKit/WebKit.h>
 
+@interface SaturnAppDelegate ()
+@property (nonatomic, strong) id mouseButtonMonitor;   // local NSEvent monitor for mouse buttons 4 and 5
+@end
+
 @implementation SaturnAppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [self buildMenu];
+    [self installMouseButtonNavigation];
     [[SaturnUpdater shared] startAutomaticChecks];
     // Links opened from other apps: once the first window exists, open anything that arrived early
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -49,15 +54,14 @@
         NSLog(@"[saturn] First launch detected — showing Setup Window");
         [[SetupWindow shared] showSetupWithCompletion:^(SaturnSearchEngine selectedEngine) {
             (void)selectedEngine;
-            NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-            if (!home.length) home = @"https://www.google.com";
+            NSString *home = SaturnSettings.shared.effectiveHomeURL;
             NSURL *url = [NSURL URLWithString:self.initialURLString ?: home];
             [self createWindowWithURL:url];
             [NSApp activateIgnoringOtherApps:YES];
         }];
     } else {
         if (self.startPrivate) {
-            [self createWindowWithURL:[NSURL URLWithString:self.initialURLString ?: SaturnSettings.shared.currentEngineInfo.homeURL ?: @"https://www.google.com"] privateMode:YES];
+            [self createWindowWithURL:[NSURL URLWithString:self.initialURLString ?: SaturnSettings.shared.effectiveHomeURL] privateMode:YES];
             [NSApp activateIgnoringOtherApps:YES];
             return;
         }
@@ -70,8 +74,7 @@
                 [self.windows.lastObject restoreSessionState:state];
             }
         } else {
-            NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-            if (!home.length) home = @"https://www.google.com";
+            NSString *home = SaturnSettings.shared.effectiveHomeURL;
             NSURL *url = [NSURL URLWithString:self.initialURLString ?: home];
             [self createWindowWithURL:url];
         }
@@ -136,8 +139,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             [[SetupWindow shared] showSetupWithCompletion:^(SaturnSearchEngine selectedEngine) {
                 (void)selectedEngine;
-                NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-                if (!home.length) home = @"https://www.google.com";
+                NSString *home = SaturnSettings.shared.effectiveHomeURL;
                 [self createWindowWithURL:[NSURL URLWithString:home]];
                 [NSApp activateIgnoringOtherApps:YES];
             }];
@@ -169,8 +171,7 @@
 
 - (void)newPrivateWindow:(id)sender {
     (void)sender;
-    NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-    if (!home.length) home = @"https://www.google.com";
+    NSString *home = SaturnSettings.shared.effectiveHomeURL;
     [self createWindowWithURL:[NSURL URLWithString:home] privateMode:YES];
 }
 
@@ -185,8 +186,7 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     if (!flag) {
-        NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-        if (!home.length) home = @"https://www.google.com";
+        NSString *home = SaturnSettings.shared.effectiveHomeURL;
         [self createWindowWithURL:[NSURL URLWithString:home]];
     }
     return YES;
@@ -252,11 +252,14 @@
     [mainMenu addItem:viewItem];
     NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"]; viewItem.submenu = viewMenu;
     [viewMenu addItemWithTitle:@"Reload" action:@selector(reloadView:) keyEquivalent:@"r"];
-    [viewMenu addItemWithTitle:@"Reader Mode" action:@selector(toggleReaderMode:) keyEquivalent:@"R"];
+    // Reader keeps a separate shortcut so ⇧⌘R is the reload-ignoring-cache key, as in Chrome.
+    NSMenuItem *reader = [viewMenu addItemWithTitle:@"Reader Mode" action:@selector(toggleReaderMode:) keyEquivalent:@"e"];
+    reader.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [viewMenu addItemWithTitle:@"Reload Ignoring Cache" action:@selector(hardReload:) keyEquivalent:@"R"];
     [viewMenu addItemWithTitle:@"Stop Loading" action:@selector(stopLoadingPage:) keyEquivalent:@"."];
     [viewMenu addItemWithTitle:@"Back" action:@selector(backView:) keyEquivalent:@"["];
     [viewMenu addItemWithTitle:@"Forward" action:@selector(forwardView:) keyEquivalent:@"]"];
+    [viewMenu addItemWithTitle:@"Home" action:@selector(goHome:) keyEquivalent:@"H"];
     [viewMenu addItem:[NSMenuItem separatorItem]];
     [viewMenu addItemWithTitle:@"Ask Alisa" action:@selector(toggleAlisa:) keyEquivalent:@"i"];
     NSMenuItem *fs = [viewMenu addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
@@ -264,6 +267,8 @@
     [viewMenu addItem:[NSMenuItem separatorItem]];
     [viewMenu addItemWithTitle:@"Focus Address Bar" action:@selector(focusAddress:) keyEquivalent:@"l"];
     [viewMenu addItemWithTitle:@"Downloads" action:@selector(showDownloads:) keyEquivalent:@"J"];
+    NSMenuItem *inspector = [viewMenu addItemWithTitle:@"Web Inspector" action:@selector(handleInspectElement:) keyEquivalent:@"i"];
+    inspector.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [viewMenu addItem:[NSMenuItem separatorItem]];
     [viewMenu addItemWithTitle:@"Actual Size" action:@selector(actualSize:) keyEquivalent:@"0"];
     [viewMenu addItemWithTitle:@"Zoom In" action:@selector(zoomIn:) keyEquivalent:@"+"];
@@ -306,6 +311,8 @@
     [tabMenu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *pin = [tabMenu addItemWithTitle:@"Pin or Unpin Tab" action:@selector(togglePinActiveTab:) keyEquivalent:@"p"];
     pin.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [tabMenu addItemWithTitle:@"Tab Overview" action:@selector(showTabOverview:) keyEquivalent:@"A"];
+    [tabMenu addItemWithTitle:@"Mute or Unmute Tab" action:@selector(muteActiveTab:) keyEquivalent:@"M"];
     [tabMenu addItem:[NSMenuItem separatorItem]];
     for (NSInteger n = 1; n <= 9; n++) {
         NSMenuItem *it = [tabMenu addItemWithTitle:n == 9 ? @"Last Tab" : [NSString stringWithFormat:@"Go to Tab %ld", (long)n]
@@ -330,22 +337,40 @@
     NSApp.mainMenu = mainMenu;
 }
 
+#pragma mark - Mouse navigation
+
+// Mouse buttons 4 and 5 (the thumb buttons on most mice) go back and forward in the active tab.
+// A local monitor sees them before WebKit does, so they work anywhere over the page.
+- (void)installMouseButtonNavigation {
+    if (self.mouseButtonMonitor) return;
+    self.mouseButtonMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskOtherMouseDown
+                                                                    handler:^NSEvent *(NSEvent *event) {
+        SaturnWindow *w = (SaturnWindow *)event.window;
+        if (![w isKindOfClass:[SaturnWindow class]]) return event;
+        WKWebView *wv = w.webView;
+        if (event.buttonNumber == 3) {           // fourth button: back
+            if (wv.canGoBack) { [wv goBack]; return nil; }
+        } else if (event.buttonNumber == 4) {    // fifth button: forward
+            if (wv.canGoForward) { [wv goForward]; return nil; }
+        }
+        return event;
+    }];
+}
+
 #pragma mark - Menu actions
 - (void)newWindow:(id)sender {
-    NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-    if (!home.length) home = @"https://www.google.com";
-    [self createWindowWithURL:[NSURL URLWithString:home]];
+    [self createWindowWithURL:[NSURL URLWithString:SaturnSettings.shared.effectiveHomeURL]];
 }
 - (void)newTab:(id)sender {
-    NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-    if (!home.length) home = @"https://www.google.com";
-    NSURL *u = [NSURL URLWithString:home];
+    NSURL *u = [SaturnSettings.shared newTabURL];
     SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow;
     if ([w isKindOfClass:[SaturnWindow class]]) {
         [w createNewTabWithURL:u];
+        [w makeFirstResponder:w.addressBar];   // ⌘T puts the cursor where you are about to type
     } else if (self.windows.count > 0) {
         SaturnWindow *last = self.windows.lastObject;
         [last createNewTabWithURL:u];
+        [last makeFirstResponder:last.addressBar];
         [last makeKeyAndOrderFront:nil];
     } else {
         [self createWindowWithURL:u];
@@ -398,8 +423,8 @@
 - (void)backView:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; if (w.webView.canGoBack) [w.webView goBack]; }
 - (void)forwardView:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; if (w.webView.canGoForward) [w.webView goForward]; }
 - (void)focusAddress:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; [w makeFirstResponder:w.addressBar]; }
-- (void)actualSize:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; w.webView.magnification = 1.0; }
-- (void)zoomIn:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; w.webView.magnification *= 1.12; }
-- (void)zoomOut:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; w.webView.magnification /= 1.12; }
+- (void)actualSize:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; [w actualSize:sender]; }
+- (void)zoomIn:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; [w zoomIn:sender]; }
+- (void)zoomOut:(id)sender { SaturnWindow *w = (SaturnWindow *)NSApp.keyWindow; [w zoomOut:sender]; }
 
 @end

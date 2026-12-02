@@ -22,6 +22,7 @@ extern NSNotificationName const SaturnDownloadsChangedNotification;
 @property (nonatomic, assign) int64_t bytesTotal;      // <= 0 when unknown
 @property (nonatomic, readonly) double fraction;        // 0...1, or -1 when unknown
 @property (nonatomic, strong) WKDownload *download;
+@property (nonatomic, weak) WKWebView *webView;          // kept so a failed download can be retried
 @end
 
 @interface SaturnDownloads : NSObject <WKDownloadDelegate>
@@ -31,6 +32,7 @@ extern NSNotificationName const SaturnDownloadsChangedNotification;
 @property (nonatomic, readonly) double overallFraction;                 // across active items, -1 if none/unknown
 - (void)adopt:(WKDownload *)download;
 - (void)cancel:(SaturnDownloadItem *)item;
+- (void)retry:(SaturnDownloadItem *)item;
 - (void)open:(SaturnDownloadItem *)item;
 - (void)reveal:(SaturnDownloadItem *)item;
 - (void)remove:(SaturnDownloadItem *)item;

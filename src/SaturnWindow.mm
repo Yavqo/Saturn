@@ -50,6 +50,10 @@ static NSColor *Y_hover()           { return [NSColor colorWithWhite:0 alpha:0.0
 - (void)chromeDidResize:(NSNotification *)n;
 - (void)bookmarkChipTapped:(NSButton *)sender;
 - (void)showSecretImagePage;
+- (void)createNewTabWithURL:(NSURL *)url activate:(BOOL)activate;   // NO loads it in the background
+- (void)applyStoredZoomToWebView:(WKWebView *)wv;
+- (void)setWebView:(WKWebView *)wv muted:(BOOL)muted;
+@property (nonatomic, strong) NSTextField *zoomHUD;
 - (CGFloat)currentChromeH;
 - (void)toggleFavoritesBar:(id)sender;
 // Pinned tabs + tab groups
@@ -779,11 +783,15 @@ static void EnsureWKContentViewSwizzled(void) {
     NSTextField *_titleLabel;
     NSImageView *_faviconView;
     YIconButton *_closeBtn;
+    YIconButton *_audioBtn;
     CAShapeLayer *_spinner;
     NSTrackingArea *_trackArea;
     NSPoint _downPoint;
     CGFloat _downX;
     BOOL _dragging;
+    BOOL _muted;
+    BOOL _audible;
+    NSInteger _audioBalance;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -836,6 +844,19 @@ static void EnsureWKContentViewSwizzled(void) {
     _closeBtn.toolTip = @"Close tab";
     [self addSubview:_closeBtn];
 
+    // Speaker shown only while the tab makes sound (or is muted)
+    _audioBtn = [[YIconButton alloc] initWithFrame:NSMakeRect(0, 0, 18, 18)];
+    _audioBtn.imagePosition = NSImageOnly;
+    _audioBtn.imageScaling = NSImageScaleNone;
+    _audioBtn.bordered = NO;
+    _audioBtn.wantsLayer = YES;
+    _audioBtn.layer.cornerRadius = 9;
+    _audioBtn.target = self;
+    _audioBtn.action = @selector(audioTapped:);
+    _audioBtn.contentTintColor = Y_muted();
+    _audioBtn.hidden = YES;
+    [self addSubview:_audioBtn];
+
     _trackArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil];
     [self addTrackingArea:_trackArea];
     [self layoutContents];
@@ -852,12 +873,16 @@ static void EnsureWKContentViewSwizzled(void) {
         _spinner.frame = CGRectMake((w - 24) / 2, (h - 24) / 2, 24, 24);
         _titleLabel.hidden = YES;
         _closeBtn.hidden = YES;
+        _audioBtn.hidden = YES;
         return;
     }
+    BOOL showAudio = _audible || _muted;
+    _audioBtn.hidden = !showAudio;
+    _audioBtn.frame = NSMakeRect(w - 52, (h - 18) / 2, 18, 18);
     _faviconView.frame = NSMakeRect(14, (h - 18) / 2, 18, 18);
     _spinner.frame = CGRectMake(11, (h - 24) / 2, 24, 24);
     _titleLabel.hidden = NO;
-    _titleLabel.frame = NSMakeRect(42, (h - 18) / 2, MAX(10, w - 42 - 36), 18);
+    _titleLabel.frame = NSMakeRect(42, (h - 18) / 2, MAX(10, w - 42 - (showAudio ? 60 : 36)), 18);
     _closeBtn.frame = NSMakeRect(w - 30, (h - 22) / 2, 22, 22);
 }
 
@@ -913,7 +938,44 @@ static void EnsureWKContentViewSwizzled(void) {
     _privateMode = privateMode;
     _faviconView.contentTintColor = privateMode ? [NSColor colorWithWhite:1 alpha:0.7] : Y_muted2();
     _closeBtn.onDark = privateMode;
+    _audioBtn.contentTintColor = privateMode ? [NSColor colorWithWhite:1 alpha:0.7] : Y_muted();
     [self updateAppearance];
+}
+
+#pragma mark Audio
+
+- (void)audioTapped:(id)sender {
+    (void)sender;
+    [self.hostWindow toggleMuteTab:self];
+}
+
+- (void)setMuted:(BOOL)muted {
+    if (_muted == muted) return;
+    _muted = muted;
+    [self updateAudioButton];
+}
+
+- (void)setAudible:(BOOL)audible {
+    if (_audible == audible) return;
+    _audible = audible;
+    [self updateAudioButton];
+}
+
+// Each frame reports +1 when it starts playing and -1 when it stops; the balance is the tab's state.
+- (void)applyAudioDelta:(NSInteger)delta {
+    _audioBalance = MAX(0, _audioBalance + delta);
+    self.audible = _audioBalance > 0;
+}
+
+- (void)resetAudio {
+    _audioBalance = 0;
+    self.audible = NO;
+}
+
+- (void)updateAudioButton {
+    _audioBtn.image = Y_symbol(_muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill", 11, NSFontWeightMedium);
+    _audioBtn.toolTip = _muted ? @"Unmute tab" : @"Mute tab";
+    [self layoutContents];
 }
 
 - (void)updateAppearance {
@@ -935,6 +997,7 @@ static void EnsureWKContentViewSwizzled(void) {
         self.layer.borderColor = [NSColor clearColor].CGColor;
         self.layer.borderWidth = 1;
         _closeBtn.contentTintColor = [NSColor colorWithWhite:1 alpha:0.7];
+        _audioBtn.contentTintColor = [NSColor colorWithWhite:1 alpha:0.7];
         if (_pinned) _closeBtn.hidden = YES;
         if (_dropTarget) { self.layer.borderColor = Y_blue().CGColor; self.layer.borderWidth = 2; }
         [CATransaction commit];
@@ -956,6 +1019,7 @@ static void EnsureWKContentViewSwizzled(void) {
         _closeBtn.hidden = !_hovered;
     }
     if (_pinned) _closeBtn.hidden = YES;
+    _audioBtn.contentTintColor = Y_muted();
     if (_dropTarget) {
         self.layer.borderColor = Y_blue().CGColor;
         self.layer.borderWidth = 2;
@@ -975,6 +1039,12 @@ static void EnsureWKContentViewSwizzled(void) {
     if (self.hostWindow && self.tabIndex != NSNotFound) {
         [self.hostWindow switchToTabAtIndex:self.tabIndex];
     }
+}
+
+// Middle-clicking a tab closes it, like other browsers.
+- (void)otherMouseDown:(NSEvent *)event {
+    if (event.buttonNumber == 2) { [self.hostWindow closeTabView:self]; return; }
+    [super otherMouseDown:event];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
@@ -1436,7 +1506,9 @@ static NSString *YBytes(int64_t b) { return [NSByteCountFormatter stringFromByte
     _track.hidden = !active;
     double f = it.fraction;
     _fill.frame = NSMakeRect(0, 0, f >= 0 ? _track.bounds.size.width * f : _track.bounds.size.width * 0.25, 4);
-    _primary.hidden = !done;
+    _primary.hidden = !(done || it.state == SaturnDownloadStateFailed || it.state == SaturnDownloadStateCancelled);
+    _primary.toolTip = done ? @"Show in Finder" : @"Try again";
+    _primary.image = Y_symbol(done ? @"folder" : @"arrow.clockwise", 14, NSFontWeightMedium);
     _secondary.toolTip = active ? @"Cancel download" : @"Remove from list";
     NSImage *img = nil;
     if (done && it.destination.path && [[NSFileManager defaultManager] fileExistsAtPath:it.destination.path]) img = [[NSWorkspace sharedWorkspace] iconForFile:it.destination.path];
@@ -1451,12 +1523,35 @@ static NSString *YBytes(int64_t b) { return [NSByteCountFormatter stringFromByte
 }
 - (void)mouseEntered:(NSEvent *)e { (void)e; self.layer.backgroundColor = Y_soft().CGColor; }
 - (void)mouseExited:(NSEvent *)e { (void)e; self.layer.backgroundColor = [NSColor clearColor].CGColor; }
-- (void)mouseDown:(NSEvent *)e { (void)e; [[SaturnDownloads shared] open:_item]; }
-- (void)revealTapped:(id)s { (void)s; [[SaturnDownloads shared] reveal:_item]; }
+- (void)mouseDown:(NSEvent *)e { (void)e; if (_item.state == SaturnDownloadStateDone) [[SaturnDownloads shared] open:_item]; }
+- (void)revealTapped:(id)s { (void)s;
+    if (_item.state == SaturnDownloadStateDone) [[SaturnDownloads shared] reveal:_item];
+    else [[SaturnDownloads shared] retry:_item];
+}
 - (void)secondaryTapped:(id)s {
     (void)s;
     if (_item.state == SaturnDownloadStateActive) [[SaturnDownloads shared] cancel:_item];
     else [[SaturnDownloads shared] remove:_item];
+}
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    (void)event;
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *copy = [m addItemWithTitle:@"Copy Download Link" action:@selector(copyLink:) keyEquivalent:@""];
+    copy.target = self;
+    if (_item.state != SaturnDownloadStateActive) {
+        [m addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *again = [m addItemWithTitle:@"Try Again" action:@selector(revealTapped:) keyEquivalent:@""];
+        again.target = self;
+    }
+    return m;
+}
+- (void)copyLink:(id)s {
+    (void)s;
+    NSString *link = _item.sourceURL.absoluteString;
+    if (!link.length) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:link forType:NSPasteboardTypeString];
 }
 @end
 
@@ -2323,8 +2418,7 @@ static void YRing(NSView *box, BOOL on) {
         [self center];
         [self makeKeyAndOrderFront:nil];
         [self buildChrome];
-        NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-        if (!home.length) home = @"https://mars.yavqo.com";
+        NSString *home = SaturnSettings.shared.effectiveHomeURL;
         NSURL *initial = url ?: [NSURL URLWithString:home];
         [self createNewTabWithURL:initial];
     }
@@ -2430,6 +2524,7 @@ static void YRing(NSView *box, BOOL on) {
     [self layoutSuggestions];
     [self layoutPrompt];
     [self layoutAgentOverlay];
+    [self positionZoomHUD];
 }
 
 - (void)buildChrome {
@@ -2519,7 +2614,7 @@ static void YRing(NSView *box, BOOL on) {
     self.addressBar = [[NSTextField alloc] initWithFrame:NSMakeRect(40, 10, omniboxW - 40 - 150, 18)];
     NSString *ph = [NSString stringWithFormat:@"Search %@ or enter website name", SaturnSettings.shared.currentEngineInfo.shortName ?: @"Mars"];
     self.addressBar.placeholderString = ph;
-    self.addressBar.stringValue = SaturnSettings.shared.currentEngineInfo.homeURL ?: @"";
+    self.addressBar.stringValue = SaturnSettings.shared.effectiveHomeURL;
     self.addressBar.bezeled = NO;
     self.addressBar.drawsBackground = NO;
     self.addressBar.focusRingType = NSFocusRingTypeNone;
@@ -3555,6 +3650,10 @@ static void YRing(NSView *box, BOOL on) {
 #pragma mark - Tab Management
 
 - (void)createNewTabWithURL:(NSURL *)url {
+    [self createNewTabWithURL:url activate:YES];
+}
+
+- (void)createNewTabWithURL:(NSURL *)url activate:(BOOL)activate {
     const CGFloat W = self.contentView.bounds.size.width > 0 ? self.contentView.bounds.size.width : 1360;
     const CGFloat H = self.contentView.bounds.size.height > 0 ? self.contentView.bounds.size.height : 860;
     const CGFloat webH = H - [self currentChromeH];
@@ -3597,11 +3696,38 @@ static void YRing(NSView *box, BOOL on) {
     "      text: text, x: rect.x, y: rect.y, w: rect.width, h: rect.height\n"
     "    });\n"
     "  }\n"
-    "});";
+    "});\n"
+    "document.addEventListener('auxclick', function(e) {\n"
+    "  if (e.button !== 1 || !e.target || !e.target.closest) return;\n"
+    "  var a = e.target.closest('a');\n"
+    "  if (!a || !a.href) return;\n"
+    "  e.preventDefault();\n"
+    "  window.webkit.messageHandlers.saturnOpenLinkInNewTab.postMessage(a.href);\n"
+    "}, true);\n"
+    // Audio: each frame reports a +1/-1 delta when its media starts or stops, so the tab can show a speaker.
+    "(function(){\n"
+    "  var last = false;\n"
+    "  function playing() {\n"
+    "    var m = document.querySelectorAll('audio,video');\n"
+    "    for (var i = 0; i < m.length; i++) { var x = m[i]; if (!x.paused && !x.ended && x.volume > 0) return true; }\n"
+    "    return false;\n"
+    "  }\n"
+    "  function report() {\n"
+    "    var now = playing();\n"
+    "    if (now === last) return;\n"
+    "    last = now;\n"
+    "    try { window.webkit.messageHandlers.saturnMediaState.postMessage(now ? 1 : -1); } catch (e) {}\n"
+    "  }\n"
+    "  ['play','pause','ended','volumechange','emptied'].forEach(function(n){ document.addEventListener(n, function(){ setTimeout(report, 0); }, true); });\n"
+    "  try { new MutationObserver(report).observe(document.documentElement, {childList:true, subtree:true}); } catch (e) {}\n"
+    "  setInterval(report, 2000);\n"
+    "})();";
 
     WKUserScript *script = [[WKUserScript alloc] initWithSource:scriptSource injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO];
     [cfg.userContentController addUserScript:script];
     [cfg.userContentController addScriptMessageHandler:self name:@"contextMenuInfo"];
+    [cfg.userContentController addScriptMessageHandler:self name:@"saturnOpenLinkInNewTab"];
+    [cfg.userContentController addScriptMessageHandler:self name:@"saturnMediaState"];
 
     // Apply Saturn Shield declarative content blocking rules
     WKContentRuleList *rules = [[SaturnShield shared] currentRuleList];
@@ -3656,7 +3782,7 @@ static void YRing(NSView *box, BOOL on) {
     [self.tabBar addSubview:tab];
 
     [self layoutTabs];
-    [self switchToTabAtIndex:self.tabs.count - 1];
+    if (activate) [self switchToTabAtIndex:self.tabs.count - 1];
     [tab playAppear];
     [[SaturnSession shared] scheduleSave];
 
@@ -3671,6 +3797,15 @@ static void YRing(NSView *box, BOOL on) {
     NSEventModifierFlags f = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
     if (event.keyCode == 48 && f == NSEventModifierFlagControl) { [self selectNextTab:nil]; return YES; }
     if (event.keyCode == 48 && f == (NSEventModifierFlagControl | NSEventModifierFlagShift)) { [self selectPreviousTab:nil]; return YES; }
+    // ⇧⌘] / ⇧⌘[ and ⌥⌘→ / ⌥⌘← switch tabs too. Key codes keep them working on non-US layouts.
+    if (f == (NSEventModifierFlagCommand | NSEventModifierFlagShift)) {
+        if (event.keyCode == 30) { [self selectNextTab:nil]; return YES; }       // ]
+        if (event.keyCode == 33) { [self selectPreviousTab:nil]; return YES; }   // [
+    }
+    if (f == (NSEventModifierFlagCommand | NSEventModifierFlagOption)) {
+        if (event.keyCode == 124) { [self selectNextTab:nil]; return YES; }      // →
+        if (event.keyCode == 123) { [self selectPreviousTab:nil]; return YES; }  // ←
+    }
     if (f == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers isEqualToString:@"="]) {
         [NSApp sendAction:@selector(zoomIn:) to:nil from:self];
         return YES;
@@ -3713,6 +3848,34 @@ static void YRing(NSView *box, BOOL on) {
     t.pinned = !t.pinned;
     if (t.pinned) t.groupID = nil;
     [self relayoutAnimated];
+}
+
+#pragma mark Tab audio
+
+- (void)menuToggleMute:(NSMenuItem *)it { [self toggleMuteTab:it.representedObject]; }
+- (void)muteActiveTab:(id)sender { (void)sender; [self toggleMuteTab:self.activeTab]; }
+
+- (void)toggleMuteTab:(ChromeTabView *)tab {
+    if (!tab) return;
+    NSInteger idx = [self.tabs indexOfObject:tab];
+    if (idx == NSNotFound) return;
+    tab.muted = !tab.muted;
+    [self setWebView:self.tabWebViews[idx] muted:tab.muted];
+}
+
+// _setPageMuted: covers media the page never exposes (Web Audio, cross-origin players);
+// the JS pass keeps things right if the private selector ever disappears.
+- (void)setWebView:(WKWebView *)wv muted:(BOOL)muted {
+    if (!wv) return;
+    SEL sel = NSSelectorFromString(@"_setPageMuted:");
+    if ([wv respondsToSelector:sel]) {
+        void (*fn)(id, SEL, NSUInteger) = (void (*)(id, SEL, NSUInteger))[wv methodForSelector:sel];
+        fn(wv, sel, muted ? 1 : 0);   // _WKMediaAudioMuted
+    }
+    NSString *js = muted
+        ? @"(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.muted=true;});}catch(e){}})();"
+        : @"(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.muted=false;});}catch(e){}})();";
+    [wv evaluateJavaScript:js completionHandler:nil];
 }
 - (void)printPage:(id)sender {
     (void)sender;
@@ -3934,7 +4097,8 @@ static void YRing(NSView *box, BOOL on) {
     BOOL looksURL = [q containsString:@"://"] || ([q containsString:@"."] && ![q containsString:@" "]);
     NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
     [items addObject:@{@"kind": looksURL ? @"url" : @"search", @"title": q, @"url": q}];
-    [items addObjectsFromArray:[[SaturnHistory shared] suggestionsForQuery:q limit:6]];
+    if (SaturnSettings.shared.searchSuggestionsEnabled)
+        [items addObjectsFromArray:[[SaturnHistory shared] suggestionsForQuery:q limit:6]];
 
     if (!self.suggestView) {
         self.suggestView = [[SaturnSuggestView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
@@ -5023,6 +5187,7 @@ static void YRing(NSView *box, BOOL on) {
         [m addItem:parent];
         if (tab.groupID) [m addItem:[self menuItem:@"Remove from Group" action:@selector(menuRemoveFromGroup:) object:tab]];
     }
+    [m addItem:[self menuItem:tab.muted ? @"Unmute Tab" : @"Mute Tab" action:@selector(menuToggleMute:) object:tab]];
     [m addItem:[NSMenuItem separatorItem]];
     [m addItem:[self menuItem:@"Close Tab" action:@selector(menuCloseTab:) object:tab]];
     return m;
@@ -5183,9 +5348,7 @@ static void YRing(NSView *box, BOOL on) {
 
 #pragma mark - Chrome actions
 - (void)handleNewTab:(id)sender {
-    NSString *home = SaturnSettings.shared.currentEngineInfo.homeURL;
-    if (!home.length) home = @"https://mars.yavqo.com";
-    [self createNewTabWithURL:[NSURL URLWithString:home]];
+    [self createNewTabWithURL:[SaturnSettings.shared newTabURL]];
 }
 - (void)showAIAssistant:(id)sender {
     [self toggleAISidebar];
@@ -5581,6 +5744,105 @@ static void YRing(NSView *box, BOOL on) {
 #pragma mark - Actions
 - (void)goBack:(id)sender { WKWebView *wv = self.webView; if (wv.canGoBack) [wv goBack]; }
 - (void)goForward:(id)sender { WKWebView *wv = self.webView; if (wv.canGoForward) [wv goForward]; }
+- (void)goHome:(id)sender {
+    (void)sender;
+    [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:SaturnSettings.shared.effectiveHomeURL]]];
+}
+
+#pragma mark - Page zoom
+
+static NSString *const SaturnZoomByHostKey = @"saturn.zoomByHost";
+// Chrome-style ladder: predictable steps instead of drifting by 12% forever.
+static const CGFloat SaturnZoomSteps[] = { 0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0 };
+static const NSInteger SaturnZoomStepCount = sizeof(SaturnZoomSteps) / sizeof(SaturnZoomSteps[0]);
+
+- (NSMutableDictionary *)zoomByHost {
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:SaturnZoomByHostKey];
+    return saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+- (CGFloat)storedZoomForHost:(NSString *)host {
+    if (!host.length) return 1.0;
+    NSNumber *n = self.zoomByHost[host.lowercaseString];
+    if (!n) return 1.0;
+    return MAX(SaturnZoomSteps[0], MIN(SaturnZoomSteps[SaturnZoomStepCount - 1], n.doubleValue));
+}
+
+- (void)storeZoom:(CGFloat)zoom forHost:(NSString *)host {
+    if (!host.length) return;
+    NSMutableDictionary *m = [self zoomByHost];
+    if (fabs(zoom - 1.0) < 0.001) [m removeObjectForKey:host.lowercaseString];
+    else m[host.lowercaseString] = @(zoom);
+    [[NSUserDefaults standardUserDefaults] setObject:m forKey:SaturnZoomByHostKey];
+}
+
+// A site keeps its zoom: set at navigation commit so a fresh document gets it too.
+- (void)applyStoredZoomToWebView:(WKWebView *)wv {
+    NSString *host = wv.URL.host.lowercaseString;
+    if (!host.length) return;
+    wv.pageZoom = [self storedZoomForHost:host];
+}
+
+- (void)stepZoom:(NSInteger)delta {
+    WKWebView *wv = self.webView;
+    if (!wv) return;
+    CGFloat current = wv.pageZoom > 0 ? wv.pageZoom : 1.0;
+    NSInteger nearest = 0;
+    for (NSInteger i = 0; i < SaturnZoomStepCount; i++)
+        if (fabs(SaturnZoomSteps[i] - current) < fabs(SaturnZoomSteps[nearest] - current)) nearest = i;
+    CGFloat z = SaturnZoomSteps[MAX(0, MIN(SaturnZoomStepCount - 1, nearest + delta))];
+    wv.pageZoom = z;
+    [self storeZoom:z forHost:wv.URL.host];
+    [self showZoomHUD:z];
+}
+
+- (void)zoomIn:(id)sender { (void)sender; [self stepZoom:1]; }
+- (void)zoomOut:(id)sender { (void)sender; [self stepZoom:-1]; }
+- (void)actualSize:(id)sender {
+    (void)sender;
+    WKWebView *wv = self.webView;
+    if (!wv) return;
+    wv.pageZoom = 1.0;
+    [self storeZoom:1.0 forHost:wv.URL.host];
+    [self showZoomHUD:1.0];
+}
+
+- (void)positionZoomHUD {
+    if (!self.zoomHUD) return;
+    NSView *content = self.contentView;
+    CGFloat webH = content.bounds.size.height - [self currentChromeH];
+    self.zoomHUD.frame = NSMakeRect(NSMidX(content.bounds) - 34, MAX(12, webH - 52), 68, 32);
+}
+
+- (void)showZoomHUD:(CGFloat)zoom {
+    if (!self.zoomHUD) {
+        NSTextField *l = [NSTextField labelWithString:@""];
+        l.alignment = NSTextAlignmentCenter;
+        l.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        l.textColor = Y_ink();
+        l.wantsLayer = YES;
+        l.layer.cornerRadius = 16;
+        l.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.97].CGColor;
+        l.layer.borderColor = Y_hairline().CGColor;
+        l.layer.borderWidth = 1;
+        l.layer.masksToBounds = YES;
+        self.zoomHUD = l;
+    }
+    self.zoomHUD.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(zoom * 100.0)];
+    [self positionZoomHUD];
+    [self.contentView addSubview:self.zoomHUD positioned:NSWindowAbove relativeTo:nil];
+    self.zoomHUD.alphaValue = 1;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(hideZoomHUD) object:nil];
+    [self performSelector:@selector(hideZoomHUD) withObject:nil afterDelay:1.2];
+}
+
+- (void)hideZoomHUD {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.18;
+        self.zoomHUD.animator.alphaValue = 0;
+    } completionHandler:nil];
+}
+
 - (void)reload:(id)sender { [self.webView reload]; }
 - (void)reloadOrStop:(id)sender {
     (void)sender;
@@ -5598,7 +5860,7 @@ static void YRing(NSView *box, BOOL on) {
 - (void)goAddress:(id)sender { [self navigateToString:self.addressBar.stringValue]; }
 - (void)newWindow:(id)sender {
     if ([NSApp.delegate respondsToSelector:@selector(createWindowWithURL:)]) {
-        [NSApp.delegate performSelector:@selector(createWindowWithURL:) withObject:[NSURL URLWithString:SaturnSettings.shared.currentEngineInfo.homeURL.length ? SaturnSettings.shared.currentEngineInfo.homeURL : @"https://mars.yavqo.com"]];
+        [NSApp.delegate performSelector:@selector(createWindowWithURL:) withObject:[NSURL URLWithString:SaturnSettings.shared.effectiveHomeURL]];
     }
 }
 - (void)star:(id)sender {
@@ -5798,6 +6060,8 @@ static void YRing(NSView *box, BOOL on) {
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
     NSLog(@"[saturn] didStart %@", webView.URL ?: @"(nil)");
     [[SaturnShield shared] resetBlockedCountForWebView:webView];
+    NSInteger audioIdx = [self indexForWebView:webView];
+    if (audioIdx != NSNotFound) [self.tabs[audioIdx] resetAudio];
     [self setLoading:YES forWebView:webView];
     if (webView == self.webView) {
         self.progress.hidden = NO; [self.progress startAnimation:nil];
@@ -5810,8 +6074,14 @@ static void YRing(NSView *box, BOOL on) {
 }
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
     NSLog(@"[saturn] didCommit %@", webView.URL);
+    [self applyStoredZoomToWebView:webView];
     NSInteger idx = [self indexForWebView:webView];
-    if (idx != NSNotFound) { ChromeTabView *t = self.tabs[idx]; NSString *host = webView.URL.host ?: @"New Tab"; [t updateTitle:host favicon:nil active:(idx==self.activeTabIndex)]; }
+    if (idx != NSNotFound) {
+        ChromeTabView *t = self.tabs[idx];
+        NSString *host = webView.URL.host ?: @"New Tab";
+        [t updateTitle:host favicon:nil active:(idx == self.activeTabIndex)];
+        if (t.muted) [self setWebView:webView muted:YES];
+    }
     if (webView == self.webView) {
         if (webView.URL && !self.addressBar.currentEditor) self.addressBar.stringValue = webView.URL.absoluteString;
         [self updateNavButtons];
@@ -5899,6 +6169,15 @@ static void YRing(NSView *box, BOOL on) {
             self.lastContextMenuInfo = [message.body mutableCopy];
             self.lastContextMenuInfo[@"webView"] = message.webView;
         }
+    } else if ([message.name isEqualToString:@"saturnOpenLinkInNewTab"]) {
+        NSString *url = [message.body isKindOfClass:[NSString class]] ? message.body : nil;
+        NSURL *u = url.length ? [NSURL URLWithString:url] : nil;
+        NSString *scheme = u.scheme.lowercaseString;
+        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"saturn"])
+            [self createNewTabWithURL:u activate:NO];
+    } else if ([message.name isEqualToString:@"saturnMediaState"]) {
+        NSInteger idx = [self indexForWebView:message.webView];
+        if (idx != NSNotFound) [self.tabs[idx] applyAudioDelta:[message.body integerValue]];
     } else if ([message.name isEqualToString:@"shieldBlocked"]) {
         if ([message.body isKindOfClass:[NSDictionary class]]) {
             NSString *category = message.body[@"category"] ?: @"ads";

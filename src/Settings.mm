@@ -59,6 +59,10 @@
         _hasCompletedSetup = NO;
         _defaultEngine = SaturnSearchEngineMars;
         _customTemplate = @"";
+        _homepageURL = @"";
+        _newTabPage = SaturnNewTabPageHome;
+        _searchSuggestionsEnabled = YES;
+        _downloadFolderPath = @"";
     }
     return self;
 }
@@ -70,6 +74,25 @@
         return c;
     }
     return [SaturnSearchEngineInfo infoForEngine:self.defaultEngine];
+}
+
+- (NSString *)effectiveHomeURL {
+    NSString *mine = [self.homepageURL stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (mine.length) return mine;
+    NSString *engine = self.currentEngineInfo.homeURL;
+    return engine.length ? engine : @"https://mars.yavqo.com";
+}
+
+- (NSURL *)newTabURL {
+    if (self.newTabPage == SaturnNewTabPageBlank) return [NSURL URLWithString:@"about:blank"];
+    return [NSURL URLWithString:self.effectiveHomeURL];
+}
+
+- (NSURL *)downloadsDirectoryURL {
+    NSString *path = [self.downloadFolderPath stringByExpandingTildeInPath];
+    if (!path.length) path = NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES).firstObject;
+    if (!path.length) path = NSHomeDirectory();
+    return [NSURL fileURLWithPath:path isDirectory:YES];
 }
 
 - (NSString *)searchURLForQuery:(NSString *)query {
@@ -90,6 +113,10 @@
     [[NSUserDefaults standardUserDefaults] setBool:self.hasCompletedSetup forKey:@"saturn.hasCompletedSetup"];
     [[NSUserDefaults standardUserDefaults] setInteger:self.defaultEngine forKey:@"saturn.defaultSearchEngine"];
     if (self.customTemplate) [[NSUserDefaults standardUserDefaults] setObject:self.customTemplate forKey:@"saturn.customSearchTemplate"];
+    [[NSUserDefaults standardUserDefaults] setObject:self.homepageURL ?: @"" forKey:@"saturn.homepageURL"];
+    [[NSUserDefaults standardUserDefaults] setInteger:self.newTabPage forKey:@"saturn.newTabPage"];
+    [[NSUserDefaults standardUserDefaults] setBool:self.searchSuggestionsEnabled forKey:@"saturn.searchSuggestions"];
+    [[NSUserDefaults standardUserDefaults] setObject:self.downloadFolderPath ?: @"" forKey:@"saturn.downloadFolder"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"SaturnSearchEngineChanged" object:nil];
     NSLog(@"[settings] saved setup=%d engine=%ld template=%@", self.hasCompletedSetup, (long)self.defaultEngine, self.customTemplate);
@@ -114,6 +141,14 @@
     }
     NSString *ct = [[NSUserDefaults standardUserDefaults] stringForKey:@"saturn.customSearchTemplate"];
     if (ct) self.customTemplate = ct;
+    NSString *hp = [[NSUserDefaults standardUserDefaults] stringForKey:@"saturn.homepageURL"];
+    if (hp) self.homepageURL = hp;
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:@"saturn.newTabPage"] != nil)
+        self.newTabPage = (SaturnNewTabPage)[[NSUserDefaults standardUserDefaults] integerForKey:@"saturn.newTabPage"];
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:@"saturn.searchSuggestions"] != nil)
+        self.searchSuggestionsEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:@"saturn.searchSuggestions"];
+    NSString *df = [[NSUserDefaults standardUserDefaults] stringForKey:@"saturn.downloadFolder"];
+    if (df) self.downloadFolderPath = df;
 }
 
 - (void)syncToSupabaseWithCompletion:(void(^)(BOOL success, NSError *err))completion {

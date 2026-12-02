@@ -36,11 +36,15 @@ open build/saturn.app --args https://example.com
 ./build/saturn-cli --url https://example.com
 ```
 
-**Toolbar:** `‹` Back, `›` Forward, `↻` Reload, address bar (auto `https://` + Mars (mars.yavqo.com) search fallback), `Go` (Enter), 🪐 badge. Menu: `Cmd+N` new window, `Cmd+R` reload, `Cmd+L` focus address `Cmd+[/]` back/forward, `Cmd+0/+/−` zoom.
+**Toolbar:** `‹` Back, `›` Forward, `↻` Reload, address bar (auto `https://` + Mars (mars.yavqo.com) search fallback), `Go` (Enter), 🪐 badge. Menus cover the standard shortcuts: `Cmd+T` new tab, `Cmd+N` new window, `Cmd+R` reload, `Shift+Cmd+R` reload ignoring cache, `Cmd+L` focus address, `Cmd+[/]` back/forward, `Shift+Cmd+H` home, `Cmd+0/+/−` zoom, `Shift+Cmd+A` tab overview, `Shift+Cmd+M` mute tab. Mouse buttons 4/5 go back/forward; middle-click opens a link in a background tab and closes a tab. The full list lives at `saturn://shortcuts` (Help ▸ Keyboard Shortcuts).
 
 ### Features (MVP)
 - Single window (multi-window via `Cmd+N`), WKWebView with back/forward gestures, JS enabled, alerts/confirms native `NSAlert`, `_blank` opens in same view
 - Progress bar, title sync, address bar sync on `didCommit/didFinish`, error page on fail
+- Per-site page zoom (`Cmd+0/+/−`, remembered per host, with a small percentage HUD)
+- Per-tab audio badge and mute, from the tab or `Shift+Cmd+M`
+- Downloads with progress, cancel, retry, reveal in Finder, copy link, and a configurable folder
+- Settings for search, home page and new-tab behaviour, downloads, and Shield privacy toggles
 - Dark toolbar (#16161f), 1280×800 window (min 900×600), resizable
 
 ---

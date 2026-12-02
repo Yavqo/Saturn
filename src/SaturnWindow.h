@@ -17,6 +17,10 @@
 @property (nonatomic, strong) NSURL *pendingURL;   // restored tab that has not been loaded yet
 @property (nonatomic, copy) NSString *groupID;
 @property (nonatomic, assign) BOOL dropTarget;
+@property (nonatomic, assign) BOOL muted;      // audio muted for this tab
+@property (nonatomic, assign) BOOL audible;    // media is playing in this tab
+- (void)applyAudioDelta:(NSInteger)delta;
+- (void)resetAudio;
 - (void)playAppear;
 - (void)updateTitle:(NSString *)title favicon:(NSImage *)icon active:(BOOL)active;
 @end
@@ -96,5 +100,10 @@
 - (NSDictionary *)sessionState;
 - (void)restoreSessionState:(NSDictionary *)state;
 - (void)showHistoryPage:(id)sender;
+- (void)showTabOverview:(id)sender;
+- (void)toggleMuteTab:(ChromeTabView *)tab;
 - (void)reopenClosedTab:(id)sender;
+- (void)zoomIn:(id)sender;
+- (void)zoomOut:(id)sender;
+- (void)actualSize:(id)sender;
 @end

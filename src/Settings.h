@@ -24,12 +24,28 @@ typedef NS_ENUM(NSInteger, SaturnSearchEngine) {
 + (SaturnSearchEngineInfo*)infoForName:(NSString*)name;
 @end
 
+typedef NS_ENUM(NSInteger, SaturnNewTabPage) {
+    SaturnNewTabPageHome = 0,   // the home page
+    SaturnNewTabPageBlank,      // a blank page
+};
+
 @interface SaturnSettings : NSObject
 + (instancetype)shared;
 @property (nonatomic, assign) BOOL hasCompletedSetup;
 @property (nonatomic, assign) SaturnSearchEngine defaultEngine;
 @property (nonatomic, copy) NSString *customTemplate; // when engine == Custom
 @property (nonatomic, readonly) SaturnSearchEngineInfo *currentEngineInfo;
+
+// Browsing
+@property (nonatomic, copy) NSString *homepageURL;                 // empty → the search engine's home
+@property (nonatomic, assign) SaturnNewTabPage newTabPage;
+@property (nonatomic, assign) BOOL searchSuggestionsEnabled;
+@property (nonatomic, readonly) NSString *effectiveHomeURL;
+- (NSURL *)newTabURL;                                              // honours newTabPage
+
+// Downloads
+@property (nonatomic, copy) NSString *downloadFolderPath;          // empty → ~/Downloads
+@property (nonatomic, readonly) NSURL *downloadsDirectoryURL;
 - (NSString *)searchURLForQuery:(NSString *)query;
 - (void)save;
 - (void)load;

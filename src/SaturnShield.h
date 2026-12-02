@@ -22,6 +22,7 @@
 @property (nonatomic, strong) NSMutableSet<NSString *> *disabledHosts;
 
 - (void)setupContentRulesWithCompletion:(void(^)(WKContentRuleList *ruleList, NSError *error))completion;
+- (void)saveSettings;
 - (WKContentRuleList *)currentRuleList;
 
 - (BOOL)isShieldEnabledForHost:(NSString *)host;

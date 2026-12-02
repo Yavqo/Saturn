@@ -1,6 +1,11 @@
 #import "SaturnDownloads.h"
+#import "Settings.h"
 
 NSNotificationName const SaturnDownloadsChangedNotification = @"SaturnDownloadsChanged";
+
+@interface SaturnDownloads ()
+- (void)bind:(WKDownload *)download toItem:(SaturnDownloadItem *)item;
+@end
 
 @implementation SaturnDownloadItem
 - (double)fraction {
@@ -64,11 +69,20 @@ NSNotificationName const SaturnDownloadsChangedNotification = @"SaturnDownloadsC
 
 - (void)adopt:(WKDownload *)download {
     SaturnDownloadItem *item = [[SaturnDownloadItem alloc] init];
-    item.download = download;
     item.sourceURL = download.originalRequest.URL;
     item.filename = item.sourceURL.lastPathComponent.length ? item.sourceURL.lastPathComponent : @"Download";
     item.state = SaturnDownloadStateActive;
     [_items insertObject:item atIndex:0];
+    [self bind:download toItem:item];
+    [self changed];
+}
+
+// Shared by a new download and a retry: the item takes over the WKDownload and starts watching progress.
+- (void)bind:(WKDownload *)download toItem:(SaturnDownloadItem *)item {
+    item.download = download;
+    if (download.webView) item.webView = download.webView;
+    item.state = SaturnDownloadStateActive;
+    item.errorText = nil;
     [_byDownload setObject:item forKey:download];
     download.delegate = self;
     [download.progress addObserver:self forKeyPath:@"fractionCompleted" options:0 context:(__bridge void *)item];
@@ -89,7 +103,8 @@ NSNotificationName const SaturnDownloadsChangedNotification = @"SaturnDownloadsC
 }
 
 - (NSURL *)uniqueDestinationForName:(NSString *)name {
-    NSString *dir = NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES).firstObject ?: NSHomeDirectory();
+    NSString *dir = SaturnSettings.shared.downloadsDirectoryURL.path ?: (NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES).firstObject ?: NSHomeDirectory());
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *clean = [[name lastPathComponent] stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     if (!clean.length) clean = @"Download";
     NSString *base = [clean stringByDeletingPathExtension], *ext = clean.pathExtension;
@@ -158,6 +173,37 @@ NSNotificationName const SaturnDownloadsChangedNotification = @"SaturnDownloadsC
     if (item.state != SaturnDownloadStateActive) return;
     [_userCancelled addObject:item];
     [item.download cancel:^(NSData *resumeData) { (void)resumeData; }];
+}
+
+// WebKit exposes cancellation but not resumption, so a retry starts the file again from the site.
+- (void)retry:(SaturnDownloadItem *)item {
+    if (item.state == SaturnDownloadStateActive) return;
+    WKWebView *wv = item.webView;
+    NSURL *src = item.sourceURL;
+    if (!wv || !src) {
+        item.state = SaturnDownloadStateFailed;
+        item.errorText = @"Open the site again to retry";
+        [self changed];
+        return;
+    }
+    [_userCancelled removeObject:item];
+    if (item.destination.path) [[NSFileManager defaultManager] removeItemAtURL:item.destination error:nil];
+    item.bytesReceived = 0;
+    item.bytesTotal = 0;
+    item.state = SaturnDownloadStateActive;
+    item.errorText = nil;
+    [self changed];
+    [wv startDownloadUsingRequest:[NSURLRequest requestWithURL:src] completionHandler:^(WKDownload *download) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!download) {
+                item.state = SaturnDownloadStateFailed;
+                item.errorText = @"Couldn't start the download";
+                [self changed];
+                return;
+            }
+            [self bind:download toItem:item];
+        });
+    }];
 }
 
 - (void)open:(SaturnDownloadItem *)item {

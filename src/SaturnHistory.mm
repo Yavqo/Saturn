@@ -319,14 +319,22 @@ static NSString *SaturnShortcutsPageHTML(void) {
         @[@"Tabs", @[
             @[@"New tab", @"⌘ T"], @[@"Close tab", @"⌘ W"], @[@"Reopen closed tab", @"⇧ ⌘ T"],
             @[@"Next tab", @"⌃ Tab  or  ⇧ ⌘ ]"], @[@"Previous tab", @"⌃ ⇧ Tab  or  ⇧ ⌘ ["],
-            @[@"Go to tab 1–8", @"⌘ 1 … 8"], @[@"Go to last tab", @"⌘ 9"], @[@"Pin or unpin tab", @"⌥ ⌘ P"]]],
+            @[@"Go to tab 1–8", @"⌘ 1 … 8"], @[@"Go to last tab", @"⌘ 9"], @[@"Pin or unpin tab", @"⌥ ⌘ P"],
+            @[@"Tab overview", @"⇧ ⌘ A"], @[@"Mute or unmute tab", @"⇧ ⌘ M"]]],
         @[@"Navigation", @[
             @[@"Focus address bar", @"⌘ L"], @[@"Back", @"⌘ ["], @[@"Forward", @"⌘ ]"],
-            @[@"Reload", @"⌘ R"], @[@"Reload ignoring cache", @"⇧ ⌘ R"], @[@"Stop loading", @"⌘ ."]]],
+            @[@"Home", @"⇧ ⌘ H"], @[@"Reload", @"⌘ R"], @[@"Reload ignoring cache", @"⇧ ⌘ R"],
+            @[@"Stop loading", @"⌘ ."]]],
         @[@"Page", @[
             @[@"Find in page", @"⌘ F"], @[@"Find next", @"⌘ G"], @[@"Find previous", @"⇧ ⌘ G"],
             @[@"Zoom in", @"⌘ +"], @[@"Zoom out", @"⌘ −"], @[@"Actual size", @"⌘ 0"],
+            @[@"Reader mode", @"⇧ ⌘ E"], @[@"Web Inspector", @"⌥ ⌘ I"],
             @[@"Bookmark this page", @"⌘ D"], @[@"Print", @"⌘ P"]]],
+        @[@"Mouse and trackpad", @[
+            @[@"Back", @"Button\u00A04  or  Swipe\u00A0right"],
+            @[@"Forward", @"Button\u00A05  or  Swipe\u00A0left"],
+            @[@"Open link in new tab", @"Middle\u00A0click"],
+            @[@"Close tab", @"Middle\u00A0click"]]],
         @[@"Windows and Saturn", @[
             @[@"New window", @"⌘ N"], @[@"New private window", @"⇧ ⌘ N"], @[@"Close window", @"⇧ ⌘ W"],
             @[@"Ask Alisa", @"⌘ I"], @[@"History", @"⌘ Y"], @[@"Downloads", @"⇧ ⌘ J"],
